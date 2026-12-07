@@ -257,10 +257,15 @@ test("relay: stop 关闭监听与既有连接", async (t) => {
   const { port } = await relay.start();
   const sock = net.connect(port, "127.0.0.1");
   await new Promise((r) => sock.once("connect", r));
+  sock.on("error", () => {}); // destroy may surface ECONNRESET on some platforms
+  const closedP = new Promise((r) => {
+    sock.once("close", () => r(true));
+    sock.once("error", () => r(true));
+    setTimeout(() => r(false), 1000);
+  });
   relay.stop();
   assert.equal(relay.status().listening, false);
-  const closed = await new Promise((r) => { sock.once("close", () => r(true)); setTimeout(() => r(false), 1000); });
-  assert.equal(closed, true);
+  assert.equal(await closedP, true);
 });
 
 test("relay: 客户端中途断开 → 上游销毁、日志 finalize、无泄漏", async (t) => {

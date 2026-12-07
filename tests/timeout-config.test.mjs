@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { defaults, toCfg, toProxy, loadConfig, writeConfig } from "../lib/config.js";
-import { Config } from "../lib/index.js";
 import { timeoutFor, DEFAULT_TIMEOUT_MS, MAX_TIMEOUT_MS } from "../lib/proxy/errors.js";
 import { settingsHandler } from "../lib/routes.js";
 import { applyFollowSystem } from "../lib/system-proxy.js";
@@ -35,7 +34,7 @@ test("timeout: absent settings retain the 60s default across schema, disk and pr
   const file = configFile(t);
   fs.writeFileSync(file, JSON.stringify({ enabled: true, host: "saved-proxy", port: 8080 }));
   assert.equal(defaults().timeout, 60000);
-  assert.equal(Config({}).timeout, DEFAULT_TIMEOUT_MS);
+  assert.equal(toCfg({}).timeout, DEFAULT_TIMEOUT_MS);
   assert.equal(loadConfig(file).enabled, true);
   assert.equal(toProxy(loadConfig(file)).timeout, DEFAULT_TIMEOUT_MS);
   assert.equal(timeoutFor(toProxy({})), DEFAULT_TIMEOUT_MS);
@@ -50,8 +49,8 @@ test("timeout: valid boundaries and numeric strings survive the full config chai
     assert.equal(loadConfig(file).timeout, expected);
     assert.equal(timeoutFor(toProxy(loadConfig(file))), expected);
   }
-  assert.equal(Config({ timeout: MAX_TIMEOUT_MS }).timeout, MAX_TIMEOUT_MS);
-  for (const value of [0, -1, 1.5, MAX_TIMEOUT_MS + 1]) assert.throws(() => Config({ timeout: value }));
+  assert.equal(toCfg({ timeout: MAX_TIMEOUT_MS }).timeout, MAX_TIMEOUT_MS);
+  for (const value of [0, -1, 1.5, MAX_TIMEOUT_MS + 1]) assert.throws(() => toCfg({ timeout: value }), /timeout/);
 });
 
 test("timeout: invalid writes fail without changing disk; direct callers safely fall back", t => {

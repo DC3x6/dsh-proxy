@@ -74,8 +74,10 @@ for (const language of ["en", "zh"]) {
   test(`timeout UI (${language}): loads seconds, saves milliseconds and reloads the saved value`, async t => {
     const ui = await mountSettings(t, { timeout: 300000 }, language);
     assert.equal(ui.input().props.value, "300");
-    assert.equal(ui.button(ui.labels.save).props.disabled, false);
+    // Save stays disabled until the draft is dirty (Save/Discard model).
+    assert.equal(ui.button(ui.labels.save).props.disabled, true);
     await ui.change("300.125");
+    assert.equal(ui.button(ui.labels.save).props.disabled, false);
     await ui.click(ui.labels.save);
     assert.equal(ui.posts.at(-1).timeout, 300125);
     assert.equal(loadConfig(ui.file).timeout, 300125);
@@ -86,11 +88,11 @@ for (const language of ["en", "zh"]) {
   });
 }
 
-test("timeout UI: one input edits the draft; saving and switches preserve follow mode and other settings", async t => {
+test("timeout UI: one input edits the draft; saving keeps follow mode and other settings; discard reverts", async t => {
   const ui = await mountSettings(t, { enabled: true, followSystem: true, password: "fixture-secret", logEnabled: false, logPreviewBytes: 1234 });
   assert.equal(ui.input().props.value, "60");
-  assert.equal(ui.renderer.root.findAllByType("details").length, 0);
-  assert.equal(ui.renderer.root.findAllByType("button").some(node => /^(60|300|600) (s|秒)$/.test(node.props.children)), false);
+  // The advanced section (ALPN / timeout / h2 fallback) is a collapsible <details>.
+  assert.equal(ui.renderer.root.findAllByType("details").length, 1);
   await ui.change("300");
   assert.equal(ui.posts.length, 0);
   await ui.click(ui.labels.save);
@@ -100,12 +102,13 @@ test("timeout UI: one input edits the draft; saving and switches preserve follow
   assert.equal(saved.password, "fixture-secret");
   assert.equal(saved.logEnabled, false);
   assert.equal(saved.logPreviewBytes, 1234);
+  // Editing only changes the draft; discard restores the saved value without a post.
   await ui.change("600");
   await ui.toggle(0, false);
-  assert.equal(Object.hasOwn(ui.posts.at(-1), "timeout"), false);
   assert.equal(loadConfig(ui.file).timeout, 300000);
+  assert.equal(ui.posts.length, 1);
+  await ui.click(ui.labels.discard);
   assert.equal(ui.input().props.value, "300");
-  await ui.toggle(1, false);
   assert.equal(loadConfig(ui.file).timeout, 300000);
 });
 
