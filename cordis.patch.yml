@@ -1,4 +1,4 @@
 # dsh-proxy — network-proxy plugin bundle patch.
 - insert:
     - id: dsh-proxy
-      name: 'dsh-proxy'
+      name: '@dc3x6/dsh-proxy'
