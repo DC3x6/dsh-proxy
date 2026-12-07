@@ -42,6 +42,10 @@ Settings → **Network proxy** has two cards (Global proxy / Model proxy) with c
 
 ## Changelog
 
+### 0.0.4
+
+- Maintenance release: repository metadata cleanup; no functional changes.
+
 ### 0.0.3
 
 - Packaging fixes: `exports` now exports `./locale/*.json` and `files` includes `locale`, so the localized plugin titles/descriptions (`Proxy` / `网络代理`) actually load in Plugin Manager; previously they silently fell back to the package name.

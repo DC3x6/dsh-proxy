@@ -1,6 +1,6 @@
 {
   "name": "@dc3x6/dsh-proxy",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "DeepSeek Harness 网络代理插件：全局/模型代理（HTTP、SOCKS5）、跟随系统代理、请求日志与流量图表、web_fetch 与桌面会话同步。",
   "icon": "assets/icon.svg",
   "type": "module",
