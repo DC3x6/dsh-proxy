@@ -11,6 +11,10 @@ export type ProviderChoice = 'global' | 'proxy' | 'direct' | 'system'
 export interface ProviderDraft {
   choice: ProviderChoice
   url: string
+  /** Target hosts whose requests route to this provider (empty = none). */
+  hosts: string[]
+  /** Skip TLS cert validation toward this provider's targets. */
+  tlsSkipVerify: boolean
 }
 
 export interface Draft {
@@ -42,7 +46,12 @@ export function draftFrom(value: unknown): Draft {
     const url = typeof raw.url === 'string' ? raw.url : ''
     const enabled = raw.enabled !== false
     const choice: ProviderChoice = !enabled ? 'global' : raw.mode === 'direct' ? 'direct' : raw.mode === 'system' ? 'system' : 'proxy'
-    draft.providers[id] = { choice, url }
+    draft.providers[id] = {
+      choice,
+      url,
+      hosts: Array.isArray(raw.hosts) ? raw.hosts.filter((item: unknown) => typeof item === 'string') : [],
+      tlsSkipVerify: raw.tlsSkipVerify === true,
+    }
   }
   return draft
 }
@@ -52,10 +61,12 @@ export function settingsFrom(draft: Draft): ProxySettings {
   const providers: Record<string, ProviderProxyConfig> = {}
   for (const [id, entry] of Object.entries(draft.providers)) {
     const url = entry.url.trim()
+    const hosts = entry.hosts || []
+    const tlsSkipVerify = entry.tlsSkipVerify === true
     if (entry.choice === 'global') {
-      if (url !== '') providers[id] = { enabled: false, mode: 'proxy', url }
+      if (url !== '') providers[id] = { enabled: false, mode: 'proxy', url, hosts, tlsSkipVerify }
     } else {
-      providers[id] = { enabled: true, mode: entry.choice, url: entry.choice === 'proxy' ? url : '' }
+      providers[id] = { enabled: true, mode: entry.choice, url: entry.choice === 'proxy' ? url : '', hosts, tlsSkipVerify }
     }
   }
   return {

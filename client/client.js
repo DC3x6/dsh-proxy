@@ -1,5 +1,5 @@
 window.__ModuleLoader__.load({
-	id: "@copylee/dsh-proxy",
+	id: "dsh-proxy",
 	factory: (require) => {
 		var module = { exports: {} };
 		var exports = module.exports;
@@ -485,6 +485,7 @@ window.__ModuleLoader__.load({
 			followGlobal: "跟随全局",
 			useProxy: "使用代理",
 			direct: "直连",
+			tlsSkipVerify: "忽略证书校验",
 			noProviders: "还没有已配置的模型提供商。可以在下方输入提供商 id 添加（例如 deepseek-official、anthropic）。",
 			addProvider: "添加提供商 id",
 			addProviderPlaceholder: "例如 anthropic、openai、my-gateway",
@@ -529,6 +530,7 @@ window.__ModuleLoader__.load({
 			followGlobal: "Follow global",
 			useProxy: "Use proxy",
 			direct: "Direct",
+			tlsSkipVerify: "Skip certificate validation",
 			noProviders: "No model providers are configured yet. Add a provider id below (e.g. deepseek-official, anthropic).",
 			addProvider: "Add provider id",
 			addProviderPlaceholder: "e.g. anthropic, openai, my-gateway",
@@ -667,7 +669,9 @@ window.__ModuleLoader__.load({
 				const choice = !(raw.enabled !== false) ? "global" : raw.mode === "direct" ? "direct" : raw.mode === "system" ? "system" : "proxy";
 				draft.providers[id] = {
 					choice,
-					url
+					url,
+					hosts: Array.isArray(raw.hosts) ? raw.hosts.filter((item) => typeof item === "string") : [],
+					tlsSkipVerify: raw.tlsSkipVerify === true
 				};
 			}
 			return draft;
@@ -677,16 +681,22 @@ window.__ModuleLoader__.load({
 			const providers = {};
 			for (const [id, entry] of Object.entries(draft.providers)) {
 				const url = entry.url.trim();
+				const hosts = entry.hosts || [];
+				const tlsSkipVerify = entry.tlsSkipVerify === true;
 				if (entry.choice === "global") {
 					if (url !== "") providers[id] = {
 						enabled: false,
 						mode: "proxy",
-						url
+						url,
+						hosts,
+						tlsSkipVerify
 					};
 				} else providers[id] = {
 					enabled: true,
 					mode: entry.choice,
-					url: entry.choice === "proxy" ? url : ""
+					url: entry.choice === "proxy" ? url : "",
+					hosts,
+					tlsSkipVerify
 				};
 			}
 			return {
@@ -1043,59 +1053,122 @@ window.__ModuleLoader__.load({
 						next.global.noProxyText = value;
 					});
 				}
-			}), h("span", { style: S.hint }, t("noProxyHint")))), h("section", { style: S.card }, h("h3", { style: S.cardTitle }, t("providersTitle")), h("p", { style: S.hint }, t("providersHint")), shown.length === 0 ? h("p", { style: S.hint }, t("noProviders")) : null, ...shown.map((row) => h("div", {
-				key: row.id,
-				style: S.row
-			}, h("div", null, h("div", {
-				style: S.providerName,
-				title: row.name
-			}, row.name), h("div", { style: S.providerId }, row.id)), h(Select, {
-				label: `${row.name} ${t("proxyMode")}`,
-				value: choiceOf(row.id),
-				disabled,
-				options: [
-					{
-						value: "global",
-						label: t("followGlobal")
-					},
-					{
-						value: "system",
-						label: t("system")
-					},
-					{
-						value: "proxy",
-						label: t("useProxy")
-					},
-					{
-						value: "direct",
-						label: t("direct")
+			}), h("span", { style: S.hint }, t("noProxyHint")))), h("section", { style: S.card }, h("h3", { style: S.cardTitle }, t("providersTitle")), h("p", { style: S.hint }, t("providersHint")), shown.length === 0 ? h("p", { style: S.hint }, t("noProviders")) : null, ...shown.map((row) => {
+				const skipVerify = draft.providers[row.id]?.tlsSkipVerify === true;
+				const toggle = (style, compact = false) => h("label", { style: {
+					...style,
+					whiteSpace: "nowrap"
+				} }, h("input", {
+					type: "checkbox",
+					checked: skipVerify,
+					disabled: choiceOf(row.id) === "global",
+					style: compact ? {
+						width: 12,
+						height: 12,
+						margin: 0,
+						flex: "none"
+					} : void 0,
+					onChange: (event) => {
+						edit((next) => {
+							next.providers[row.id] = {
+								choice: next.providers[row.id]?.choice ?? "proxy",
+								url: next.providers[row.id]?.url ?? "",
+								hosts: next.providers[row.id]?.hosts ?? [],
+								tlsSkipVerify: event.target.checked
+							};
+						});
 					}
-				],
-				onChange: (value) => {
-					const choice = value;
-					edit((next) => {
-						next.providers[row.id] = {
-							choice,
-							url: next.providers[row.id]?.url ?? ""
-						};
-					});
-				}
-			}), h("div", null, choiceOf(row.id) === "proxy" ? h("input", {
-				style: S.input,
-				value: urlOf(row.id),
-				placeholder: t("proxyUrlPlaceholder"),
-				disabled,
-				spellCheck: false,
-				onChange: (event) => {
-					const value = event.target.value;
-					edit((next) => {
-						next.providers[row.id] = {
-							choice: "proxy",
-							url: value
-						};
-					});
-				}
-			}) : null, choiceOf(row.id) === "system" ? h("span", { style: S.hint }, detectError ? t("detectFailed") : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, errors[row.id] === void 0 ? null : h("div", { style: S.error }, t("invalid") + errors[row.id])))), h("div", { style: S.addRow }, h(ProviderPicker, {
+				}), h("span", null, t("tlsSkipVerify")));
+				return h("div", {
+					key: row.id,
+					style: S.row
+				}, h("div", null, h("div", {
+					style: S.providerName,
+					title: row.name
+				}, row.name), h("div", { style: S.providerId }, row.id)), h(Select, {
+					label: `${row.name} ${t("proxyMode")}`,
+					value: choiceOf(row.id),
+					disabled,
+					options: [
+						{
+							value: "global",
+							label: t("followGlobal")
+						},
+						{
+							value: "system",
+							label: t("system")
+						},
+						{
+							value: "proxy",
+							label: t("useProxy")
+						},
+						{
+							value: "direct",
+							label: t("direct")
+						}
+					],
+					onChange: (value) => {
+						const choice = value;
+						edit((next) => {
+							next.providers[row.id] = {
+								...next.providers[row.id] ?? {
+									choice: "global",
+									url: "",
+									hosts: [],
+									tlsSkipVerify: false
+								},
+								choice,
+								url: next.providers[row.id]?.url ?? ""
+							};
+						});
+					}
+				}), h("div", { style: {
+					display: "grid",
+					gap: 8,
+					minWidth: 0
+				} }, choiceOf(row.id) === "proxy" ? h("div", { style: {
+					display: "grid",
+					gridTemplateRows: "24px 14px",
+					gap: 4,
+					height: 42,
+					minWidth: 0
+				} }, h("input", {
+					style: {
+						...S.input,
+						height: "100%",
+						padding: "0 8px",
+						fontSize: 13,
+						borderRadius: 6
+					},
+					value: urlOf(row.id),
+					placeholder: t("proxyUrlPlaceholder"),
+					disabled,
+					spellCheck: false,
+					onChange: (event) => {
+						const value = event.target.value;
+						edit((next) => {
+							next.providers[row.id] = {
+								...next.providers[row.id] ?? {
+									choice: "global",
+									url: "",
+									hosts: [],
+									tlsSkipVerify: false
+								},
+								choice: "proxy",
+								url: value
+							};
+						});
+					}
+				}), toggle({
+					...S.toggle,
+					fontSize: 11,
+					lineHeight: "14px",
+					gap: 6,
+					height: "100%",
+					paddingLeft: 2,
+					color: "var(--dsw-alias-label-secondary, #666)"
+				}, true)) : toggle(S.toggle), choiceOf(row.id) === "system" ? h("span", { style: S.hint }, detectError ? t("detectFailed") : system ? `${t("detected")}${system.url}` : t("notDetected")) : null, errors[row.id] === void 0 ? null : h("div", { style: S.error }, t("invalid") + errors[row.id])));
+			}), h("div", { style: S.addRow }, h(ProviderPicker, {
 				value: newId,
 				placeholder: t("addProviderPlaceholder"),
 				label: t("addProvider"),
@@ -1111,7 +1184,9 @@ window.__ModuleLoader__.load({
 					edit((next) => {
 						next.providers[id] = {
 							choice: "proxy",
-							url: ""
+							url: "",
+							hosts: [],
+							tlsSkipVerify: false
 						};
 					});
 					setNewId("");

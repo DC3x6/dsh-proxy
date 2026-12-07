@@ -1,5 +1,5 @@
 /**
- * @copylee/dsh-proxy — proxy settings for DeepSeek Harness.
+ * dsh-proxy — proxy settings for DeepSeek Harness.
  *
  * - `global`: one HTTP(S) proxy for every outbound request of the Harness
  *   (model calls, web search / fetch, HTTP MCP, spawned tools).
@@ -11,7 +11,7 @@
  *
  * ```yaml
  * - id: dsh-proxy
- *   name: '@copylee/dsh-proxy'
+ *   name: dsh-proxy
  *   config:
  *     global:
  *       enabled: true
@@ -21,7 +21,7 @@
  *       deepseek: { mode: direct }
  * ```
  *
- * @module @copylee/dsh-proxy
+ * @module dsh-proxy
  */
 import type { Context } from '@deepseek-ai/cordis'
 import { Config, type ProviderProxyConfig, type ProxySettings } from './config.ts'
@@ -30,12 +30,17 @@ import { detectSystemProxy } from './system-proxy.ts'
 import { statusRoute } from './status-route.ts'
 import { GlobalProxyLayer } from './global.ts'
 import { createRouteTable, type RouteTable } from './provider-routes.ts'
+import {
+  withDerivedHosts,
+  type ConfigurableProviderView,
+  type SettingsView,
+} from './provider-endpoints.ts'
 
 export { Config } from './config.ts'
 export type { GlobalProxyConfig, ProviderProxyConfig, ProxySettings } from './config.ts'
 export { parseProxyUrl, redactProxyUrl, ProxyUrlError } from './proxy-url.ts'
 
-export const name = '@copylee/dsh-proxy'
+export const name = 'dsh-proxy'
 
 /**
  * How long a replaced provider route stays open. A stream that started on it
@@ -46,16 +51,27 @@ export const RETIRED_ROUTE_GRACE_MS = 10 * 60_000
 /** The parts of the Harness `llm` service this plugin touches. */
 interface LlmService {
   discoverModels?: (settingsNs: string, request: { provider?: string }, signal?: AbortSignal) => Promise<unknown>
+  /** Configurable-provider directory: route → settings namespace/path + endpoint hints. */
+  listConfigurableProviders?: () => readonly ConfigurableProviderView[]
+}
+
+/** The parts of the Harness `settings` service this plugin touches. */
+interface SettingsService {
+  /** Resolved value of every configurable profile entry's section. */
+  describe?: () => readonly SettingsView[]
 }
 
 /** The Context surface used here, typed locally so the plugin needs no dsh type packages. */
 interface ProxyContext {
   effect(execute: () => (() => unknown) | void, label?: string): unknown
   on(name: string, listener: (...args: any[]) => any, options?: { global?: boolean }): () => void
+  /** Probe an optional service without waiting for it (Cordis `ctx.get`). */
+  get?(name: string): unknown
   inject(deps: string[], callback: (ctx: ProxyContext) => void): unknown
   logger(name: string): { info(message: string): void; warn(message: string): void }
   webServer: { register(route: ReturnType<typeof statusRoute>): () => void }
   llm: LlmService
+  settings?: SettingsService
 }
 
 /** Read both live references once, for one reconciliation. */
@@ -145,13 +161,59 @@ export function apply(context: Context, config: Config): void {
   ctx.inject(['llm'], (llmCtx) => {
     llmCtx.effect(() => {
       const router = acquireFetchRouter()
+      const llm = llmCtx.llm
+      // `settings` is optional, so probe it at the use site (Cordis `ctx.get`)
+      // rather than declaring it required: the plugin also runs in compositions
+      // without the settings service, and a hot-replaced instance is picked up.
+      const settingsService = (): SettingsService | undefined => {
+        const viaGet = typeof llmCtx.get === 'function' ? llmCtx.get('settings') as SettingsService | undefined : undefined
+        if (viaGet !== undefined) return viaGet
+        try { return llmCtx.settings } catch { return undefined }
+      }
+      // 主机级路由：任何 fetch（含适配器内部/无 scope）按 URL host 命中 provider 路由。
+      // hosts 未手填时，从 Harness 自己的 provider 目录 + 设置解析 baseURL 自动推导。
+      let lastDerivedKey = ''
+      let warnedDirectory = false
+      const syncRouter = (): void => {
+        let directory: readonly ConfigurableProviderView[] = []
+        try {
+          directory = typeof llm.listConfigurableProviders === 'function' ? llm.listConfigurableProviders() : []
+        } catch (error) {
+          if (!warnedDirectory) {
+            warnedDirectory = true
+            logger.warn(`读取提供商目录失败，host 自动推导停用：${error instanceof Error ? error.message : String(error)}`)
+          }
+          directory = []
+        }
+        let settings: readonly SettingsView[] = []
+        try {
+          const service = settingsService()
+          settings = typeof service?.describe === 'function' ? service.describe() : []
+        } catch { settings = [] }
+        const { providers, derived } = withDerivedHosts(snapshot(config).providers, directory, settings, launchEnv)
+        const key = JSON.stringify(derived)
+        if (key !== lastDerivedKey) {
+          lastDerivedKey = key
+          for (const [id, hosts] of Object.entries(derived)) logger.info(`提供商 ${id} 自动识别目标主机：${hosts.join(', ')}`)
+        }
+        router.setRouting(providers, undefined, table.routes)
+      }
+      syncRouter()
+      const onVolatile = (): void => { syncRouter() }
+      // `ctx.on` returns the disposer and also ties the listener to the fiber;
+      // keep the disposers so this effect's teardown is explicit.
+      const stops = [
+        llmCtx.on('loader/volatile-update', onVolatile, { global: true }),
+        // 设置里改了 provider 的 baseURL，或适配器目录变化，都重新推导。
+        llmCtx.on('settings/document-updated', onVolatile, { global: true }),
+        llmCtx.on('llm/adapters-updated', onVolatile, { global: true }),
+      ]
       const stopStream = llmCtx.on('llm/stream', (options: { provider?: string }, next: () => AsyncIterable<unknown>) => {
         const route = options.provider === undefined ? undefined : table.routes.get(options.provider)
         return route === undefined ? next() : router.wrap(route.dispatcher, next)
       }, { global: true })
 
       // "Fetch available models" on the Models page should use the same route.
-      const llm = llmCtx.llm
       const original = llm.discoverModels
       let patched: LlmService['discoverModels'] | undefined
       if (typeof original === 'function') {
@@ -169,6 +231,7 @@ export function apply(context: Context, config: Config): void {
 
       return () => {
         stopStream()
+        for (const stop of stops) stop()
         if (patched !== undefined && llm.discoverModels === patched) llm.discoverModels = original
         router.release()
       }

@@ -6,7 +6,7 @@ describe('Config', () => {
     const config = Config({ providers: { anthropic: { url: 'http://127.0.0.1:7890' } } })
     expect(config.global.get()).toEqual({ enabled: false, mode: 'proxy', url: '', noProxy: [] })
     expect(config.providers.get()).toEqual({
-      anthropic: { enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7890' },
+      anthropic: { enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7890', hosts: [], tlsSkipVerify: false },
     })
   })
 

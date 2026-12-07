@@ -22,6 +22,14 @@ export interface ProviderProxyConfig {
   /** `proxy` sends the provider through `url`; `direct` bypasses every proxy. */
   mode: 'proxy' | 'direct' | 'system'
   url: string
+  /**
+   * Target hosts this provider's requests may hit (`api.example.com`, …).
+   * When non-empty, routing is keyed by URL host so requests are intercepted
+   * even outside the `llm/stream` scope (the Host-side fetch wrapper).
+   */
+  hosts?: readonly string[]
+  /** Skip TLS certificate validation toward this provider's origin (self-signed / intranet CA). */
+  tlsSkipVerify?: boolean
 }
 
 export interface ProxySettings {
@@ -40,6 +48,8 @@ export const ProviderProxyConfig = Schema.object({
   enabled: Schema.boolean().default(true).description('启用此提供商的单独代理设置'),
   mode: Schema.union(['proxy', 'direct', 'system'] as const).default('proxy').description('proxy：走下方地址；direct：强制直连'),
   url: Schema.string().default('').description('此提供商使用的代理地址，例如 http://127.0.0.1:7890'),
+  hosts: Schema.array(String).default([]).description('此提供商的请求目标主机（如 api.example.com）；命中 host 的请求走本路由'),
+  tlsSkipVerify: Schema.boolean().default(false).description('忽略此提供商目标主机的 TLS 证书校验（自签名/内网 CA 场景）'),
 })
 
 export const Config = Schema.object({

@@ -1,123 +1,55 @@
-# @copylee/dsh-proxy
+# dsh-proxy
 
-[![Awesome DSH Plugin](https://awesome-dsh-plugin.com/badge.svg)](https://awesome-dsh-plugin.com)
+A network proxy plugin for DeepSeek Harness (`dsh`): global proxy, per-provider proxy, and automatic host-based routing.
 
-English | [中文](README.zh.md)
+## Features
 
-A network proxy plugin for [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness) (`dsh`):
-
-- **Global proxy**: enter `http://127.0.0.1:7890` under **Settings → Network proxy**, and model requests, web search, web fetch, HTTP MCP, and commands the agent runs all go through it.
-- **Per-provider proxy**: give one model provider its own proxy or force it direct. For example, Anthropic through `http://127.0.0.1:7890` and DeepSeek direct.
-- **Applies on save**: no dsh restart needed.
-
-Precedence: provider setting > global proxy > `HTTP(S)_PROXY` from launch.
-
-## Install
-
-```sh
-dsh plugin --profile web add @copylee/dsh-proxy
-```
-
-Restart `dsh web`, and a **Network proxy** page appears in Settings.
-
-> Keep the `@copylee/` scope. The unscoped `dsh-proxy` and `dsh-network-proxy` packages on npm belong to other people and are unrelated.
-
-You can also install straight from GitHub. Built output is committed, so no build script or `allowBuilds` entry is needed:
-
-```sh
-dsh plugin --profile web add github:copylee711/dsh-proxy
-```
-
-## Use
-
-Open **Settings → Network proxy**:
-
-![The Network proxy page in Settings: a global proxy, and per-provider rows set to Direct or Use proxy](assets/settings-network-proxy.png)
-
-| Area | What it does |
-|---|---|
-| Global proxy | Tick **Enabled** and enter the proxy URL. **Hosts that bypass the proxy** takes one host per line and matches subdomains too. `localhost` / `127.0.0.1` are always direct. |
-| Per-provider proxy | Lists configured model providers. Each can be **Follow global**, **Use proxy**, or **Direct**. Add a provider not in the list by typing its id below it (e.g. `deepseek-official`, `anthropic`, `openai`, or a custom Provider ID from the Models page). |
-
-**Save** applies to the next request, including **Fetch available models** on the Models page.
-
-### System proxy
-
-The global selector offers Off (use launch settings), System proxy (auto-detect), and Manual proxy. Each provider can also select its own system proxy, overriding the global route. Menus follow dsh-free-search's floating cards, hover highlights, and selection checkmarks, with Arrow, Home/End, Enter, Esc, and Tab keyboard support.
-
-Detection tries valid HTTP(S) values from HTTPS_PROXY / https_proxy, HTTP_PROXY / http_proxy, and ALL_PROXY / all_proxy in that order, then Windows current-user Internet Settings or macOS scutil. Linux uses environment variables. A launch environment snapshot prevents the plugin's own installed proxy from feeding back into detection. OS settings are checked every 30 seconds; the settings page also offers Detect again. SOCKS, PAC, and WPAD are not supported. When detection finds no usable proxy, the global layer restores launch settings and provider overrides fall back to the global route with a warning. Status and logs mask proxy credentials.
-
-```yaml
-global:
-  enabled: true
-  mode: system
-  noProxy: []
-providers:
-  openai:
-    enabled: true
-    mode: system
-```
-
-Existing configurations without mode continue using their manual proxy. The global proxy remains disabled by default.
-
-### Accent colour
-
-The bottom of the page offers an accent colour (terracotta, blue or black) for the primary button and focus rings. The choice is shared with the other copylee plugins: changing it in any one of them recolours all of them.
-
-### Configuration file
-
-The same settings live in `$DSH_HOME/profiles/<profile>/cordis.patch.yml` (the Web UI profile is `web`):
-
-```yaml
-- id: dsh-proxy
-  config:
-    global:
-      enabled: true
-      url: http://127.0.0.1:7890
-      noProxy: [internal.example.com]
-    providers:
-      anthropic:
-        mode: proxy
-        url: http://127.0.0.1:7890
-      deepseek-official:
-        mode: direct
-```
-
-| Field | Meaning |
-|---|---|
-| `global.enabled` | Turn the global proxy on. Default `false`, which keeps the launch environment's proxy. |
-| `global.url` | Global proxy URL. |
-| `global.noProxy` | Hosts reached directly while the global proxy is on. |
-| `providers.<id>.enabled` | Use this provider's own setting. Default `true`; `false` follows the global route. |
-| `providers.<id>.mode` | `proxy` (use `url`) or `direct` (bypass every proxy, the global one included). |
-| `providers.<id>.url` | This provider's proxy URL. |
-
-Proxy URLs may be `http://` or `https://`. A bare `127.0.0.1:7890` becomes `http://127.0.0.1:7890`. Credentials go in the URL: `http://user:password@host:port`.
+- **Global proxy**: turn it on under Settings → Network proxy, and model requests, web search, web fetch, HTTP MCP, and commands the agent runs all go through it.
+- **Per-provider proxy**: each LLM provider can independently follow the global route, use its own proxy, force direct, or use the system proxy. The provider setting takes precedence.
+- **Automatic host derivation**: per-provider routing does not need a hand-written host list; the plugin reads the provider's `baseURL` from dsh's own configuration and derives the target host.
+- **Skip certificate validation**: per provider, for self-signed or intranet-CA endpoints.
+- **System proxy detection**: the global layer or an individual provider can auto-detect the system proxy; Windows reads the current-user Internet settings, macOS reads scutil, Linux reads environment variables. It refreshes every 30 seconds and can be re-detected on demand.
+- **Applies on save**: configuration is volatile, so a save reaches the next request without restarting dsh.
 
 ## How it works
 
-- **Global proxy** installs through dsh's own `@deepseek-ai/dsh-http-proxy`, the package the launcher uses for `HTTP(S)_PROXY`. Loopback bypass, `NO_PROXY` matching, `web_fetch` routing, and the proxy environment of spawned tools therefore behave exactly as upstream. Turning it off restores the launch policy.
-- **Per-provider proxy** hooks the `llm/stream` middleware. A provider's model call runs in one async context. The plugin puts that provider's undici `ProxyAgent` (or a direct `Agent`) in an AsyncLocalStorage, and `fetch` uses it inside that context. Other requests are untouched, and concurrent calls to different providers don't interfere.
-- Both sections are Cordis volatile fields. Saving in Settings fires `loader/volatile-update`, and the plugin switches routes in place without reloading.
+### Global layer
 
-## Limits
+- Installs through dsh's own `@deepseek-ai/dsh-http-proxy`, the same logic the launcher uses for `HTTP(S)_PROXY`. Loopback bypass, `NO_PROXY` matching, `web_fetch` routing, and the proxy environment of spawned tools therefore match upstream behavior.
+- Falls back to undici's `EnvHttpProxyAgent` when that package is absent.
+- Installs and removals are serialized in LIFO order; turning the global proxy off restores the launch-time proxy policy.
 
-- **HTTP(S) proxies only; SOCKS5 is not supported.** The "mixed port" of Clash, v2rayN, and similar apps (e.g. 7890) also speaks HTTP, so use that port.
-- **Per-provider routes cover that provider's model requests only** (including model discovery). Web search, web fetch, and other traffic use the global route.
-- **Credentials are stored in plain text.** A username and password in the URL are saved in the profile's `cordis.patch.yml`. The global proxy URL also reaches commands the agent runs through their environment.
-- **Telemetry stays direct.** It uses Node's `http` module, as it does in upstream dsh.
+### Provider layer
 
-## Develop
+- Wraps the process-wide `fetch` (reference-counted, restored on unload). Each request looks up the URL host in a host → provider-route table; a hit uses that provider's undici `ProxyAgent` (or a direct `Agent`).
+- Keeps the `llm/stream` AsyncLocalStorage-scoped route as a fallback for providers whose `baseURL` cannot be derived.
+- A request that matches no provider route falls back to the global dispatcher, then to the original `fetch`.
+- The `discoverModels` call behind "Fetch available models" also uses the provider's dispatcher.
 
-```sh
-npm install
-npm run typecheck
-npm test        # global / per-provider / direct routing against local fake proxies
-npm run build   # regenerates lib/ and client/ (commit them)
-```
+### Host derivation
 
-Try it in a local dsh: `dsh plugin --profile web add /path/to/dsh-proxy`.
+- `llm.listConfigurableProviders()` provides each provider's settings namespace and path (`settingsNs` / `settingsPath`), plus `defaultBaseURL` and `baseURLEnv`.
+- `ctx.settings.describe()` reads the resolved configuration of that namespace, takes the profile's `baseURL`, and parses its hostname.
+- Precedence: explicit `hosts` (optional, hidden by default) > profile `baseURL` > `defaultBaseURL` > `baseURLEnv` environment variables.
+- Listens to `settings/document-updated` and `llm/adapters-updated` and re-derives after configuration changes.
 
-## License
+### Certificate validation skip
 
-MIT
+- When proxying, undici 8's `ProxyAgent` disables certificate validation for the tunneled target hop with `requestTls.rejectUnauthorized = false`; `connect` carries the same option for older or non-tunnel paths.
+- Direct mode uses `Agent`'s `connect.rejectUnauthorized = false`.
+- The dispatcher cache key includes the TLS policy, so providers sharing one proxy URL with different certificate policies do not affect each other.
+
+### Configuration and lifecycle
+
+- Configuration is declared with schemastery; `global` and `providers` are volatile fields, read and written by the settings page through `remote.settings`.
+- Listeners, route tables, timers, and the global layer are all managed through `ctx.effect`; teardown unwinds them in order, and a replaced route table is closed after a 10-minute grace period so streams already running on it can finish.
+
+## Changelog
+
+### 0.0.1
+
+- Initial release: global proxy, per-provider proxy, system proxy detection, applies on save.
+- Per-provider routing is host-based instead of depending on the `llm/stream` scope, so requests issued directly by adapters or subprocesses are covered too.
+- Target hosts are derived automatically from the provider's `baseURL`; `hosts` remains an optional override.
+- Per-provider certificate validation skip.
+- Unit tests for routing, host derivation, and TLS policy.

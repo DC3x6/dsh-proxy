@@ -17,6 +17,14 @@ interface ProviderProxyConfig {
   /** `proxy` sends the provider through `url`; `direct` bypasses every proxy. */
   mode: 'proxy' | 'direct' | 'system';
   url: string;
+  /**
+   * Target hosts this provider's requests may hit (`api.example.com`, …).
+   * When non-empty, routing is keyed by URL host so requests are intercepted
+   * even outside the `llm/stream` scope (the Host-side fetch wrapper).
+   */
+  hosts?: readonly string[];
+  /** Skip TLS certificate validation toward this provider's origin (self-signed / intranet CA). */
+  tlsSkipVerify?: boolean;
 }
 interface ProxySettings {
   global: GlobalProxyConfig;
@@ -37,10 +45,14 @@ declare const ProviderProxyConfig: Schema<Schemastery.ObjectS<NoInfer<{
   enabled: Schema<boolean, boolean, "defined">;
   mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
   url: Schema<string, string, "defined">;
+  hosts: Schema<string[], string[], "defined">;
+  tlsSkipVerify: Schema<boolean, boolean, "defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
   enabled: Schema<boolean, boolean, "defined">;
   mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
   url: Schema<string, string, "defined">;
+  hosts: Schema<string[], string[], "defined">;
+  tlsSkipVerify: Schema<boolean, boolean, "defined">;
 }>>, "plain">;
 export declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
   global: Schema<NoInfer<Schemastery.ObjectS<NoInfer<{
@@ -58,10 +70,14 @@ export declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
     enabled?: boolean | null | undefined;
     mode?: "direct" | "proxy" | "system" | null | undefined;
     url?: string | null | undefined;
+    hosts?: string[] | null | undefined;
+    tlsSkipVerify?: boolean | null | undefined;
   } & import("@deepseek-ai/cosmokit").Dict, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
     enabled: Schema<boolean, boolean, "defined">;
     mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
     url: Schema<string, string, "defined">;
+    hosts: Schema<string[], string[], "defined">;
+    tlsSkipVerify: Schema<boolean, boolean, "defined">;
   }>>, string>>, "volatile-defined">;
 }>>, Schemastery.ObjectT<NoInfer<{
   global: Schema<NoInfer<Schemastery.ObjectS<NoInfer<{
@@ -79,10 +95,14 @@ export declare const Config: Schema<Schemastery.ObjectS<NoInfer<{
     enabled?: boolean | null | undefined;
     mode?: "direct" | "proxy" | "system" | null | undefined;
     url?: string | null | undefined;
+    hosts?: string[] | null | undefined;
+    tlsSkipVerify?: boolean | null | undefined;
   } & import("@deepseek-ai/cosmokit").Dict, string>>, NoInfer<import("@deepseek-ai/cosmokit").Dict<Schemastery.ObjectT<NoInfer<{
     enabled: Schema<boolean, boolean, "defined">;
     mode: Schema<"direct" | "proxy" | "system", "direct" | "proxy" | "system", "defined">;
     url: Schema<string, string, "defined">;
+    hosts: Schema<string[], string[], "defined">;
+    tlsSkipVerify: Schema<boolean, boolean, "defined">;
   }>>, string>>, "volatile-defined">;
 }>>, "plain">;
 /** The parsed plugin config: two live references. */
@@ -114,7 +134,7 @@ export declare function parseProxyUrl(raw: string): URL;
 export declare function redactProxyUrl(url: URL): string;
 //#endregion
 //#region src/index.d.ts
-export declare const name = "@copylee/dsh-proxy";
+export declare const name = "dsh-proxy";
 /**
  * How long a replaced provider route stays open. A stream that started on it
  * may still issue requests (a retry, a follow-up call) under its old scope.

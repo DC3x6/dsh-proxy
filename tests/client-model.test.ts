@@ -6,22 +6,22 @@ describe('settings page model', () => {
     const stored = {
       global: { enabled: true, url: 'http://127.0.0.1:7890', noProxy: ['a.example', 'b.example'] },
       providers: {
-        anthropic: { enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7891' },
-        deepseek: { enabled: true, mode: 'direct', url: '' },
-        parked: { enabled: false, mode: 'proxy', url: 'http://127.0.0.1:1' },
+        anthropic: { enabled: true, mode: 'proxy', url: 'http://127.0.0.1:7891', hosts: [], tlsSkipVerify: false },
+        deepseek: { enabled: true, mode: 'direct', url: '', hosts: [], tlsSkipVerify: false },
+        parked: { enabled: false, mode: 'proxy', url: 'http://127.0.0.1:1', hosts: [], tlsSkipVerify: false },
       },
     }
     const draft = draftFrom(stored)
     expect(draft.providers).toEqual({
-      anthropic: { choice: 'proxy', url: 'http://127.0.0.1:7891' },
-      deepseek: { choice: 'direct', url: '' },
-      parked: { choice: 'global', url: 'http://127.0.0.1:1' },
+      anthropic: { choice: 'proxy', url: 'http://127.0.0.1:7891', hosts: [], tlsSkipVerify: false },
+      deepseek: { choice: 'direct', url: '', hosts: [], tlsSkipVerify: false },
+      parked: { choice: 'global', url: 'http://127.0.0.1:1', hosts: [], tlsSkipVerify: false },
     })
     expect(settingsFrom(draft)).toEqual(stored)
   })
 
   it('drops a follow-global provider without a URL', () => {
-    const settings = settingsFrom({ global: { enabled: false, url: '', noProxyText: '' }, providers: { x: { choice: 'global', url: ' ' } } })
+    const settings = settingsFrom({ global: { enabled: false, url: '', noProxyText: '' }, providers: { x: { choice: 'global', url: ' ', hosts: [], tlsSkipVerify: false } } })
     expect(settings.providers).toEqual({})
   })
 
@@ -30,7 +30,7 @@ describe('settings page model', () => {
   })
 
   it('round-trips system mode without requiring a manual URL', () => {
-    const stored = { global: { enabled: true, mode: 'system', url: '', noProxy: [] }, providers: { openai: { enabled: true, mode: 'system', url: '' } } }
+    const stored = { global: { enabled: true, mode: 'system', url: '', noProxy: [] }, providers: { openai: { enabled: true, mode: 'system', url: '', hosts: [], tlsSkipVerify: false } } }
     const draft = draftFrom(stored)
     expect(settingsFrom(draft)).toEqual(stored)
     expect(validate(draft)).toEqual({})
@@ -44,7 +44,7 @@ describe('settings page model', () => {
     expect(validate({ global: { enabled: false, url: 'socks5://x:1', noProxyText: '' }, providers: {} })).toEqual({})
     const errors = validate({
       global: { enabled: true, url: 'socks5://x:1', noProxyText: '' },
-      providers: { a: { choice: 'proxy', url: '' }, b: { choice: 'direct', url: 'nonsense' } },
+      providers: { a: { choice: 'proxy', url: '', hosts: [], tlsSkipVerify: false }, b: { choice: 'direct', url: 'nonsense', hosts: [], tlsSkipVerify: false } },
     })
     expect(Object.keys(errors).sort()).toEqual(['a', 'global'])
   })

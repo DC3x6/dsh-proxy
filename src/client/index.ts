@@ -217,30 +217,47 @@ function ProxySection({ api }: { api: Api }) {
       h('h3', { style: S.cardTitle }, t('providersTitle')),
       h('p', { style: S.hint }, t('providersHint')),
       shown.length === 0 ? h('p', { style: S.hint }, t('noProviders')) : null,
-      ...shown.map(row => h('div', { key: row.id, style: S.row },
-        h('div', null,
-          h('div', { style: S.providerName, title: row.name }, row.name),
-          h('div', { style: S.providerId }, row.id),
-        ),
-        h(Select, {
-          label: `${row.name} ${t('proxyMode')}`, value: choiceOf(row.id), disabled,
-          options: [{ value: 'global', label: t('followGlobal') }, { value: 'system', label: t('system') }, { value: 'proxy', label: t('useProxy') }, { value: 'direct', label: t('direct') }],
-          onChange: (value: string) => {
-            const choice = value as ProviderChoice
-            edit(next => { next.providers[row.id] = { choice, url: next.providers[row.id]?.url ?? '' } })
-          },
-        }),
-        h('div', null,
-          choiceOf(row.id) === 'proxy'
-            ? h('input', {
-              style: S.input, value: urlOf(row.id), placeholder: t('proxyUrlPlaceholder'), disabled, spellCheck: false,
-              onChange: (event: React.ChangeEvent<HTMLInputElement>) => { const value = event.target.value; edit(next => { next.providers[row.id] = { choice: 'proxy', url: value } }) },
-            })
-            : null,
-          choiceOf(row.id) === 'system' ? h('span', { style: S.hint }, detectError ? t('detectFailed') : system ? `${t('detected')}${system.url}` : t('notDetected')) : null,
-          errors[row.id] === undefined ? null : h('div', { style: S.error }, t('invalid') + errors[row.id]),
-        ),
-      )),
+      ...shown.map(row => {
+        const skipVerify = draft.providers[row.id]?.tlsSkipVerify === true
+        const toggle = (style?: React.CSSProperties, compact = false) => h('label', { style: { ...style, whiteSpace: 'nowrap' } },
+          h('input', {
+            type: 'checkbox', checked: skipVerify, disabled: choiceOf(row.id) === 'global',
+            style: compact ? { width: 12, height: 12, margin: 0, flex: 'none' } : undefined,
+            onChange: (event: React.ChangeEvent<HTMLInputElement>) => { edit(next => { next.providers[row.id] = { choice: next.providers[row.id]?.choice ?? 'proxy', url: next.providers[row.id]?.url ?? '', hosts: next.providers[row.id]?.hosts ?? [], tlsSkipVerify: event.target.checked } }) },
+          }),
+          h('span', null, t('tlsSkipVerify')),
+        )
+        return h('div', { key: row.id, style: S.row },
+              h('div', null,
+                h('div', { style: S.providerName, title: row.name }, row.name),
+                h('div', { style: S.providerId }, row.id),
+              ),
+              h(Select, {
+                label: `${row.name} ${t('proxyMode')}`, value: choiceOf(row.id), disabled,
+                options: [{ value: 'global', label: t('followGlobal') }, { value: 'system', label: t('system') }, { value: 'proxy', label: t('useProxy') }, { value: 'direct', label: t('direct') }],
+                onChange: (value: string) => {
+                  const choice = value as ProviderChoice
+                  edit(next => {
+                    next.providers[row.id] = { ...(next.providers[row.id] ?? { choice: 'global' as ProviderChoice, url: '', hosts: [], tlsSkipVerify: false }), choice, url: next.providers[row.id]?.url ?? '' }
+                  })
+                },
+              }),
+              h('div', { style: { display: 'grid', gap: 8, minWidth: 0 } },
+                choiceOf(row.id) === 'proxy'
+                  // 输入框 24px + 间距 4px + 勾选框 14px = 42px，超出部分占用行下方留白。
+                  ? h('div', { style: { display: 'grid', gridTemplateRows: '24px 14px', gap: 4, height: 42, minWidth: 0 } },
+                    h('input', {
+                      style: { ...S.input, height: '100%', padding: '0 8px', fontSize: 13, borderRadius: 6 }, value: urlOf(row.id), placeholder: t('proxyUrlPlaceholder'), disabled, spellCheck: false,
+                      onChange: (event: React.ChangeEvent<HTMLInputElement>) => { const value = event.target.value; edit(next => { next.providers[row.id] = { ...(next.providers[row.id] ?? { choice: 'global' as ProviderChoice, url: '', hosts: [], tlsSkipVerify: false }), choice: 'proxy' as ProviderChoice, url: value } }) },
+                    }),
+                    toggle({ ...S.toggle, fontSize: 11, lineHeight: '14px', gap: 6, height: '100%', paddingLeft: 2, color: 'var(--dsw-alias-label-secondary, #666)' }, true),
+                  )
+                  : toggle(S.toggle),
+                choiceOf(row.id) === 'system' ? h('span', { style: S.hint }, detectError ? t('detectFailed') : system ? `${t('detected')}${system.url}` : t('notDetected')) : null,
+                errors[row.id] === undefined ? null : h('div', { style: S.error }, t('invalid') + errors[row.id]),
+              ),
+            )
+      }),
       h('div', { style: S.addRow },
         h(ProviderPicker, {
           value: newId, placeholder: t('addProviderPlaceholder'), label: t('addProvider'), disabled,
@@ -249,7 +266,7 @@ function ProxySection({ api }: { api: Api }) {
         }),
         h('button', {
           type: 'button', style: S.secondary, disabled: disabled || !isProviderId(newId) || shown.some(row => row.id === newId),
-          onClick: () => { const id = newId; edit(next => { next.providers[id] = { choice: 'proxy', url: '' } }); setNewId('') },
+          onClick: () => { const id = newId; edit(next => { next.providers[id] = { choice: 'proxy', url: '', hosts: [], tlsSkipVerify: false } }); setNewId('') },
         }, t('add')),
 
       ),

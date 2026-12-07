@@ -1,29 +1,44 @@
 /**
- * Request-scoped transport selection.
+ * Transport selection, host-first with a request-scoped fallback.
  *
- * A provider's model call runs inside `llm/stream`; everything the adapter
- * awaits from there (SDK construction, `fetch`, retries) shares one async
- * context. The router keeps the chosen dispatcher in an AsyncLocalStorage
- * and a thin `globalThis.fetch` wrapper passes it as `init.dispatcher`, which
- * undici prefers over the global dispatcher. Outside such a scope the wrapper
- * calls the original `fetch` untouched, so every other request keeps the
- * global route (the global layer, or the launcher's env-var policy).
+ * The original design only routed fetches issued inside an `llm/stream`
+ * AsyncLocalStorage scope. On the desktop host, model requests are issued by
+ * the adapters directly (pi-ai/OpenAI SDK) and do not share that scope, so
+ * they fell through to direct. This router decides per request, in order:
  *
- * A routed request goes through this package's own undici `fetch`: the
- * `fetch` built into Node 22 bundles an older undici that cannot drive a
- * dispatcher from undici 8 passed per request.
+ *   - if the URL host matches a configured provider's `hosts` list → that
+ *     provider's dispatcher (proxy or direct), with its TLS knob;
+ *   - else if the request runs inside a `llm/stream` scope → that scope's
+ *     dispatcher (backward compatible with provider entries that only set
+ *     `mode`/`url` and no `hosts`);
+ *   - else → the plugin's global dispatcher if installed, else the original
+ *     global fetch untouched.
  *
- * The wrapper is process-wide and reference-counted, so a plugin reload or a
- * second instance never stacks wrappers or removes one still in use.
+ * Outside the plugin's own global layer, the wrapper keeps the original
+ * fetch for non-matching hosts — the plugin must not drag every request
+ * through a proxy it was not asked to cover.
+ *
+ * The wrapper is process-wide and reference-counted, so a plugin reload or
+ * a second instance never stacks wrappers or removes one still in use.
  */
 import { AsyncLocalStorage } from 'node:async_hooks'
 import type { Dispatcher } from 'undici'
 import { undici } from './undici.ts'
 
-const STATE_KEY = Symbol.for('dsh-proxy.fetch-router.v1')
+const STATE_KEY = Symbol.for('dsh-proxy.fetch-router.v2')
 
 interface Scope {
   readonly dispatcher: Dispatcher
+}
+
+interface RouteDecision {
+  /** Provider route to use (dispatcher + TLS knob); undefined = no provider route. */
+  provider?: {
+    dispatcher: Dispatcher
+    skipTlsVerify: boolean
+  }
+  /** Global dispatcher to use; undefined = no global layer installed. */
+  globalDispatcher?: Dispatcher
 }
 
 interface RouterState {
@@ -32,6 +47,10 @@ interface RouterState {
   readonly original: typeof fetch
   readonly routed: typeof fetch
   readonly descriptor: PropertyDescriptor | undefined
+  /** Live routing context: assigned by the plugin on config changes. */
+  current: RouteDecision
+  /** host (lowercase) → provider route decision. Built from providers.hosts. */
+  hostRoutes: Map<string, NonNullable<RouteDecision['provider']>>
 }
 
 type GlobalWithRouter = typeof globalThis & { [STATE_KEY]?: RouterState }
@@ -44,6 +63,18 @@ export interface FetchRouter {
    * step run inside the dispatcher's scope.
    */
   wrap<T>(dispatcher: Dispatcher, factory: () => AsyncIterable<T>): AsyncIterable<T>
+  /** Live routing context used by the wrapper. */
+  setRouting(
+    providers: Readonly<Record<string, {
+      enabled: boolean
+      mode: 'proxy' | 'direct' | 'system'
+      url: string
+      hosts?: readonly string[]
+      tlsSkipVerify?: boolean
+    }>>,
+    globalDispatcher: Dispatcher | undefined,
+    routes: ReadonlyMap<string, { dispatcher: Dispatcher; skipTlsVerify: boolean; hosts: readonly string[]; provider: string }>,
+  ): void
   /** Drop this owner's hold; the last owner restores the original `fetch`. */
   release(): void
 }
@@ -58,13 +89,34 @@ function acquireState(): RouterState {
   if (typeof globalThis.fetch !== 'function') {
     throw new Error('@copylee/dsh-proxy: 当前 Node 运行时没有全局 fetch')
   }
-  const storage = new AsyncLocalStorage<Scope>()
   const descriptor = Object.getOwnPropertyDescriptor(globalThis, 'fetch')
   const original = globalThis.fetch
+  const storage = new AsyncLocalStorage<Scope>()
+  const hostRoutes = new Map<string, NonNullable<RouteDecision['provider']>>()
   const routed = function fetch(input: Parameters<typeof globalThis.fetch>[0], init?: RequestInit): Promise<Response> {
-    const scope = storage.getStore()
-    if (scope === undefined) return original.call(globalThis, input, init)
-    return routedFetch(input, init, scope.dispatcher)
+    const state = host[STATE_KEY]
+    if (state === undefined) return original.call(globalThis, input, init)
+    // 1) Host-based provider route (the actual interception path for adapters).
+    let urlStr: string | URL | null = null
+    if (typeof input === 'string') urlStr = input
+    else if (input instanceof URL) urlStr = input
+    else if (input && typeof input === 'object' && 'url' in input && typeof (input as { url?: unknown }).url === 'string') urlStr = (input as { url: string }).url
+    if (urlStr !== null) {
+      let hostname = ''
+      try { hostname = new URL(String(urlStr)).hostname.toLowerCase() } catch { /* keep hostname '' and fall through */ }
+      if (hostname !== '') {
+        const provider = state.hostRoutes.get(hostname)
+        if (provider !== undefined) return routedFetch(input, init, provider.dispatcher)
+      }
+    }
+    // 2) Request-scoped route (llm/stream; provider entries without hosts).
+    const scope = state.storage.getStore()
+    if (scope !== undefined) return routedFetch(input, init, scope.dispatcher)
+    // 3) Global layer (installed by this plugin via dsh-http-proxy / undici).
+    if (state.current?.globalDispatcher !== undefined) {
+      return routedFetch(input, init, state.current.globalDispatcher)
+    }
+    return original.call(globalThis, input, init)
   } as typeof fetch
   Object.defineProperty(globalThis, 'fetch', {
     configurable: true,
@@ -72,7 +124,15 @@ function acquireState(): RouterState {
     writable: true,
     value: routed,
   })
-  const state: RouterState = { owners: 1, storage, original, routed, descriptor }
+  const state: RouterState = {
+    owners: 1,
+    storage,
+    original,
+    routed,
+    descriptor,
+    current: { globalDispatcher: undefined },
+    hostRoutes,
+  }
   Object.defineProperty(globalThis, STATE_KEY, { configurable: true, value: state })
   return state
 }
@@ -81,7 +141,11 @@ function acquireState(): RouterState {
  * Issue one request through `dispatcher`. A global `Request` is unpacked
  * because undici's own `fetch` only recognizes its own Request class.
  */
-async function routedFetch(input: Parameters<typeof fetch>[0], init: RequestInit | undefined, dispatcher: Dispatcher): Promise<Response> {
+async function routedFetch(
+  input: Parameters<typeof fetch>[0],
+  init: RequestInit | undefined,
+  dispatcher: Dispatcher,
+): Promise<Response> {
   let url: string | URL
   let merged: RequestInit
   if (typeof Request !== 'undefined' && input instanceof Request) {
@@ -132,6 +196,21 @@ export function acquireFetchRouter(): FetchRouter {
   return {
     run: (dispatcher, callback) => state.storage.run({ dispatcher }, callback),
     wrap: (dispatcher, factory) => scopedIterable(state.storage, { dispatcher }, factory),
+    setRouting(providers, globalDispatcher, routes) {
+      const hostRoutes = new Map<string, NonNullable<RouteDecision['provider']>>()
+      for (const [id, entry] of Object.entries(providers)) {
+        if (!entry.enabled) continue
+        const route = routes.get(id)
+        if (!route) continue
+        for (const h of Array.isArray(entry.hosts) ? entry.hosts : []) {
+          const host = String(h).trim().toLowerCase()
+          if (host) hostRoutes.set(host, { dispatcher: route.dispatcher, skipTlsVerify: entry.tlsSkipVerify === true })
+        }
+      }
+      state.hostRoutes.clear()
+      for (const [h, v] of hostRoutes) state.hostRoutes.set(h, v)
+      state.current = { globalDispatcher }
+    },
     release() {
       if (released) return
       released = true
