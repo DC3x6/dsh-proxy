@@ -38,6 +38,11 @@ The configuration lives in `$DSH_HOME/dsh-proxy.json` (default `~/.dsh/dsh-proxy
 
 ## Changelog
 
+### 0.0.2
+
+- Dependency declarations follow the DSH plugin packaging rules: `@deepseek-ai/schemastery` moved to `dependencies` (a stateless utility), `@deepseek-ai/dsh-client-ui-primitives` gained a dev copy, and `engines.dsh` was added.
+- The plugin no longer relies on the host injecting schemastery, avoiding dependency re-hoisting conflicts with other plugins.
+
 ### 0.0.1
 
 - Merged all of dsh-net-proxy 0.8.3: HTTP/HTTPS-CONNECT/SOCKS5 transport, harness proxy-layer sync, desktop session proxy, follow-system proxy, local relay, request log, traffic charts, JSON detail, connectivity probe.

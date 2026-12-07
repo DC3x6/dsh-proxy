@@ -38,6 +38,11 @@ DeepSeek Harness（`dsh`）的网络代理插件：让 agent 自己发起的网�
 
 ## 版本更新记录
 
+### 0.0.2
+
+- 依赖声明按 DSH 插件打包规范修正：`@deepseek-ai/schemastery` 移入 `dependencies`（无状态工具），`@deepseek-ai/dsh-client-ui-primitives` 补充 dev 副本，新增 `engines.dsh`。
+- 安装时不再依赖宿主注入 schemastery，避免与其他插件的依赖重排冲突。
+
 ### 0.0.1
 
 - 合并 dsh-net-proxy 0.8.3 的全部功能：HTTP/HTTPS-CONNECT/SOCKS5 传输、harness 代理层同步、桌面会话代理、跟随系统代理、本地中继、请求日志、流量图表、JSON 详情、连通性探测。
