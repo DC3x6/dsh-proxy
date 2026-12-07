@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "Proxy",
-    "description": "Global or per-provider HTTP(S) proxy routing with automatic host derivation and certificate-validation skip."
+    "description": "Global or model-proxy HTTP(S) routing with automatic host derivation and certificate-validation skip."
   }
 }

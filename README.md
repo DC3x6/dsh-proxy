@@ -1,11 +1,11 @@
 # dsh-proxy
 
-A network proxy plugin for DeepSeek Harness (`dsh`): route the agent's own network requests (`web_search` / `web_fetch` / external APIs / model calls) through a configured proxy, with global and per-provider routing, request logging, and traffic charts.
+A network proxy plugin for DeepSeek Harness (`dsh`): route the agent's own network requests (`web_search` / `web_fetch` / external APIs / model calls) through a configured proxy, with global and model-proxy routing, request logging, and traffic charts.
 
 ## Features
 
-- **Global proxy**: HTTP / HTTPS-CONNECT / SOCKS5; wraps the agent process's global `fetch`, and installs the same policy into the harness proxy layer (the channel `web_fetch` actually uses) and the desktop `<webview>` session.
-- **Per-provider proxy**: each LLM provider can follow the global route, use its own proxy, or force direct; routing is keyed by the request URL host.
+- **Global proxy**: HTTP proxy (also covers HTTPS targets via CONNECT) / SOCKS5; wraps the agent process's global `fetch`, and installs the same policy into the harness proxy layer (the channel `web_fetch` actually uses) and the desktop `<webview>` session.
+- **Model proxy (per provider)**: each LLM provider can follow the global route, use its own proxy, or force direct; routing is keyed by the request URL host. A matching model-proxy override takes precedence over the global proxy (which is the fallback).
 - **Automatic host derivation**: when a provider's `hosts` is empty, the target host is derived from DSH's provider configuration (`baseURL` via `llm.listConfigurableProviders()` + `ctx.settings.describe()`); manual hosts win.
 - **Skip certificate validation**: per provider, for self-signed / intranet-CA endpoints.
 - **Follow system proxy**: reads the system proxy every 3 seconds, auto-enables and follows port changes; falls back to the manual address when the system proxy is off.
@@ -20,7 +20,7 @@ A network proxy plugin for DeepSeek Harness (`dsh`): route the agent's own netwo
 
 ### Three proxy channels
 
-- **fetch wrapper**: wraps the process-wide `globalThis.fetch`, looks up the URL host in a host → provider-route table, falls back to the global proxy, and goes direct when the global proxy is off. Restored on unload.
+- **fetch wrapper**: wraps the process-wide `globalThis.fetch`, looks up the URL host in a host → model-proxy table; a matching provider route wins (its own proxy, or direct), otherwise it falls back to the global proxy, and goes direct when no global proxy is set. Restored on unload.
 - **harness proxy layer**: installs the effective policy into `@deepseek-ai/dsh-http-proxy` (`installProxyFromEnvironment`), covering `web_fetch` (which bypasses global fetch) and letting child processes inherit the global policy through `HTTP(S)_PROXY`.
 - **desktop session**: in Electron, `session.setProxy` covers navigation / XHR / WebSocket of the right-hand `<webview>`.
 
@@ -28,15 +28,30 @@ A network proxy plugin for DeepSeek Harness (`dsh`): route the agent's own netwo
 
 The harness layer points `web_fetch` at a loopback relay that forwards and records traffic. The relay port is stable for the plugin's lifetime, and the policy is reinstalled within 5 seconds if the relay stops. All logs live in an in-memory ring buffer; charts aggregate them in the frontend.
 
-### Per-provider routing
+### Model proxy routing
 
-The `providers` dictionary configures `hosts`, `mode` (`default` / `proxy` / `direct`), an optional per-provider proxy, and `tlsSkipVerify` for each provider id. The route table is keyed by host and matched in O(1) at request time. When `hosts` is empty, the host is derived from DSH's provider directory and settings `baseURL` (with `defaultBaseURL` / `baseURLEnv` fallbacks).
+The `providers` dictionary configures `hosts`, `mode` (`default` / `proxy` / `direct`), an optional provider-specific proxy, and `tlsSkipVerify` for each provider id. The route table is keyed by host and matched in O(1) at request time, and **takes precedence over the global proxy** for matching hosts (`direct` bypasses the global proxy entirely). When `hosts` is empty, the host is derived from DSH's provider directory and settings `baseURL` (with `defaultBaseURL` / `baseURLEnv` fallbacks); if no host can be derived, that provider falls back to the global proxy.
 
 ### Configuration
 
-The configuration lives in `$DSH_HOME/dsh-proxy.json` (default `~/.dsh/dsh-proxy.json`). A legacy `net-proxy.json` is migrated automatically on first load. Writes use a temp file + rename, and a directory watcher triggers hot reload.
+The configuration lives in `$DSH_HOME/dsh-proxy.json` (default `~/.dsh/dsh-proxy.json`). A legacy `net-proxy.json` is migrated automatically on first load. Writes use a temp file + rename, a directory watcher triggers hot reload, and the file is written with `0600` permissions.
+
+### Settings UI
+
+Settings → **Network proxy** has two cards (Global proxy / Model proxy) with custom dropdowns, a searchable picker listing the registered providers, a shared accent-colour picker, a network icon on the Settings nav row, and Save / Discard with an unsaved-changes hint. The request log, traffic charts, connectivity probe and relay diagnostics are kept as extra tabs.
 
 ## Changelog
+
+### 0.0.3
+
+- Packaging fixes: `exports` now exports `./locale/*.json` and `files` includes `locale`, so the localized plugin titles/descriptions (`Proxy` / `网络代理`) actually load in Plugin Manager; previously they silently fell back to the package name.
+- CI/publish workflows no longer call nonexistent `typecheck`/`build` scripts or check a `client/` directory; they run `lint` + `test` only, matching the hand-written JavaScript layout.
+- Client settings UI no longer `require`s `@deepseek-ai/dsh-client-ui-primitives`; the two controls are self-drawn from theme tokens, avoiding a fragile dependency on host client packages. Styles are registered through `ctx.effect` and removed on unload.
+- Removed the unused `Config`/`ProxySchema` declaration (the plugin's real configuration is `$DSH_HOME/dsh-proxy.json`), and dropped the now-unneeded `@deepseek-ai/schemastery` / primitives dependencies.
+- Bounded `engines.dsh` / `dsh.compatibility.dsh` to `<0.3.0-0`, registered `0.2.2-rc.5` as compatible, and added an ESLint flat config so `npm run lint` works.
+- The JSON config file is written with `0600` permissions (owner-only) to reduce proxy-credential exposure.
+- Settings UI rebuilt on the 0.0.1 design: card layout, custom dropdowns, provider suggestions picker for registered providers, shared accent-colour picker, a network icon on the Settings nav row, Save/Discard with unsaved state; the request log, traffic charts, connectivity probe and relay views are kept as extra tabs. Styles are component-local, and keyboard/ARIA covers tabs, the log modal (focus trap + Esc), log rows and the JSON tree.
+- Settings copy: the provider section is now labelled **Model proxy** and states it takes precedence over the global proxy; example placeholders use `example.com` / `my-provider` instead of real hosts. The protocol menu reads `HTTP` / `SOCKS5` (HTTP covers HTTPS targets via CONNECT).
 
 ### 0.0.2
 

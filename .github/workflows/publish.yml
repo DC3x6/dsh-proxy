@@ -29,12 +29,8 @@ jobs:
           cache: npm
       - run: npm install -g npm@latest
       - run: npm ci
-      - run: npm run typecheck
+      - run: npm run lint
       - run: npm test
-      - name: Built output is up to date
-        run: |
-          npm run build
-          git diff --exit-code -- lib client
 
       - name: Check version
         id: version

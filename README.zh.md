@@ -1,11 +1,11 @@
 # dsh-proxy
 
-DeepSeek Harness（`dsh`）的网络代理插件：让 agent 自己发起的网络请求（`web_search` / `web_fetch` / 外部 API / 模型调用）走你配置的代理，提供全局与按提供商两级路由、完整的请求日志与流量图表。
+DeepSeek Harness（`dsh`）的网络代理插件：让 agent 自己发起的网络请求（`web_search` / `web_fetch` / 外部 API / 模型调用）走你配置的代理，提供全局与模型代理两级路由、完整的请求日志与流量图表。
 
 ## 功能
 
-- **全局代理**：支持 HTTP / HTTPS-CONNECT / SOCKS5；包装 agent 进程的全局 `fetch`，同时把生效策略同步到 harness 代理层（`web_fetch` 实际使用的通道）和桌面端 `<webview>` 会话。
-- **按提供商代理**：每个 LLM 提供商可单独选择「跟随全局 / 使用代理 / 直连」，并可为该提供商指定独立代理；按请求 URL 的 host 命中路由。
+- **全局代理**：支持 HTTP 代理（经 CONNECT 也可代理 HTTPS 目标）/ SOCKS5；包装 agent 进程的全局 `fetch`，同时把生效策略同步到 harness 代理层（`web_fetch` 实际使用的通道）和桌面端 `<webview>` 会话。
+- **模型代理（按模型服务商）**：每个 LLM 提供商可单独选择「跟随全局 / 使用代理 / 直连」，并可为该提供商指定独立代理；按请求 URL 的 host 命中路由，命中时**优先于全局代理**（全局只是兜底，直连则完全绕过全局）。
 - **目标主机自动推导**：providers 的 `hosts` 留空时，自动从 DSH 的提供商配置（`llm.listConfigurableProviders()` + `ctx.settings.describe()` 里的 `baseURL`）推导目标主机；手填 hosts 优先。
 - **忽略证书校验**：每个提供商可单独勾选，适用于自签名 / 内网 CA 端点。
 - **跟随系统代理**：每 3 秒读取系统代理设置，自动启停、跟随端口变化；系统关闭时回退手填地址。
@@ -20,7 +20,7 @@ DeepSeek Harness（`dsh`）的网络代理插件：让 agent 自己发起的网�
 
 ### 三条代理通道
 
-- **fetch 包装层**：包装进程级 `globalThis.fetch`，按 URL host 查询「host → 提供商路由」表；未命中则回退全局代理，全局也关闭时直连。卸载时还原。
+- **fetch 包装层**：包装进程级 `globalThis.fetch`，按 URL host 查询「host → 模型代理」表；命中提供商路由时用其代理或直连，未命中回退全局代理，全局也关闭时直连。卸载时还原。
 - **harness 代理层**：把生效策略同步安装进 `@deepseek-ai/dsh-http-proxy`（`installProxyFromEnvironment`），覆盖不走全局 fetch 的 `web_fetch`，并让子进程通过 `HTTP(S)_PROXY` 环境变量继承全局策略。
 - **桌面会话层**：Electron 环境下通过 `session.setProxy` 覆盖右侧 `<webview>` 的导航 / XHR / WebSocket。
 
@@ -28,15 +28,30 @@ DeepSeek Harness（`dsh`）的网络代理插件：让 agent 自己发起的网�
 
 `web_fetch` 的 harness 层代理指向本地回环中继，由中继统一转发并记录流量；中继端口在进程内终身不变，异常停止后 5 秒内自动重装策略。日志全部保存在内存环形缓冲，图表由前端对日志做纯函数聚合。
 
-### 按提供商路由
+### 模型代理路由
 
-`providers` 字典按 provider id 配置 `hosts`、`mode`（`default` / `proxy` / `direct`）、独立代理与 `tlsSkipVerify`。路由表按 host 构建，请求层 O(1) 命中。hosts 为空时，用 DSH 的 provider 目录与设置里的 `baseURL` 自动推导（`defaultBaseURL` / `baseURLEnv` 兜底）。
+`providers` 字典按 provider id 配置 `hosts`、`mode`（`default` / `proxy` / `direct`）、独立代理与 `tlsSkipVerify`。路由表按 host 构建，请求层 O(1) 命中，且**命中时优先于全局代理**（`direct` 直接绕过全局）。hosts 为空时，用 DSH 的 provider 目录与设置里的 `baseURL` 自动推导（`defaultBaseURL` / `baseURLEnv` 兜底）；若推导不出主机，则该提供商回退全局代理。
 
 ### 配置
 
-配置保存在 `$DSH_HOME/dsh-proxy.json`（默认 `~/.dsh/dsh-proxy.json`），首次加载时若存在旧版 `net-proxy.json` 会自动迁移。配置写入采用临时文件 + rename 原子替换，目录 watcher 触发热更新。
+配置保存在 `$DSH_HOME/dsh-proxy.json`（默认 `~/.dsh/dsh-proxy.json`），首次加载时若存在旧版 `net-proxy.json` 会自动迁移。配置写入采用临时文件 + rename 原子替换，目录 watcher 触发热更新，文件以 `0600` 权限写入。
+
+### 设置页 UI
+
+设置 → **网络代理** 为两张卡片（全局代理 / 模型代理），使用自定义下拉、可搜索的已注册提供商选择器、跨插件共享的强调色选择、设置导航行网络图标，以及「保存 / 放弃修改」和未保存提示。请求日志、流量图表、连通性探测与中继诊断作为附加标签保留。
 
 ## 版本更新记录
+
+### 0.0.3
+
+- 打包修正：`exports` 补上 `./locale/*.json`、`files` 补上 `locale`，插件列表里的中英文标题/描述（`Proxy` / `网络代理`）才会真正加载（此前会静默回退成包名）。
+- CI/发布工作流不再调用不存在的 `typecheck`/`build` 脚本，也不再校验并不存在的 `client/` 目录；改为只跑 `lint` + `test`，与纯手写 JS 的结构一致。
+- 设置页客户端不再 `require` `@deepseek-ai/dsh-client-ui-primitives`；两个控件改为仅用主题 token 自绘，避免依赖会随宿主升级变动的客户端包。样式通过 `ctx.effect` 注册并在卸载时移除。
+- 删除未使用的 `Config`/`ProxySchema` 声明（插件真实配置在 `$DSH_HOME/dsh-proxy.json`），并移除不再需要的 `@deepseek-ai/schemastery` 与 primitives 依赖。
+- `engines.dsh` / `dsh.compatibility.dsh` 增加 `<0.3.0-0` 上界，登记 `0.2.2-rc.5` 为 compatible，并补充 ESLint flat config 让 `npm run lint` 可用。
+- 配置文件以 `0600`（仅当前用户可读）权限写入，降低代理密码泄露面。
+- 设置页按 0.0.1 的设计重做：卡片布局、自定义下拉、已注册提供商的建议选择器、跨插件共享的强调色选择、设置导航行网络图标、保存/放弃修改与未保存提示；请求日志、流量图表、连通性探测与中继视图作为附加标签保留。样式改为组件内样式；键盘/ARIA 覆盖标签页、日志弹窗（焦点陷阱 + Esc）、日志行与 JSON 树。
+- 文案调整：提供商区块改名「模型代理」并说明优先级高于全局；示例占位改用 `example.com` / `my-provider`，不再出现真实主机名；协议菜单显示 `HTTP` / `SOCKS5`（HTTP 经 CONNECT 覆盖 HTTPS 目标）。
 
 ### 0.0.2
 
