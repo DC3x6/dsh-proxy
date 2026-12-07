@@ -1,55 +1,47 @@
 # dsh-proxy
 
-A network proxy plugin for DeepSeek Harness (`dsh`): global proxy, per-provider proxy, and automatic host-based routing.
+A network proxy plugin for DeepSeek Harness (`dsh`): route the agent's own network requests (`web_search` / `web_fetch` / external APIs / model calls) through a configured proxy, with global and per-provider routing, request logging, and traffic charts.
 
 ## Features
 
-- **Global proxy**: turn it on under Settings → Network proxy, and model requests, web search, web fetch, HTTP MCP, and commands the agent runs all go through it.
-- **Per-provider proxy**: each LLM provider can independently follow the global route, use its own proxy, force direct, or use the system proxy. The provider setting takes precedence.
-- **Automatic host derivation**: per-provider routing does not need a hand-written host list; the plugin reads the provider's `baseURL` from dsh's own configuration and derives the target host.
-- **Skip certificate validation**: per provider, for self-signed or intranet-CA endpoints.
-- **System proxy detection**: the global layer or an individual provider can auto-detect the system proxy; Windows reads the current-user Internet settings, macOS reads scutil, Linux reads environment variables. It refreshes every 30 seconds and can be re-detected on demand.
-- **Applies on save**: configuration is volatile, so a save reaches the next request without restarting dsh.
+- **Global proxy**: HTTP / HTTPS-CONNECT / SOCKS5; wraps the agent process's global `fetch`, and installs the same policy into the harness proxy layer (the channel `web_fetch` actually uses) and the desktop `<webview>` session.
+- **Per-provider proxy**: each LLM provider can follow the global route, use its own proxy, or force direct; routing is keyed by the request URL host.
+- **Automatic host derivation**: when a provider's `hosts` is empty, the target host is derived from DSH's provider configuration (`baseURL` via `llm.listConfigurableProviders()` + `ctx.settings.describe()`); manual hosts win.
+- **Skip certificate validation**: per provider, for self-signed / intranet-CA endpoints.
+- **Follow system proxy**: reads the system proxy every 3 seconds, auto-enables and follows port changes; falls back to the manual address when the system proxy is off.
+- **Request log**: per request, method, URL, status, duration, up/down bytes, and content previews; in-memory ring buffer (last 500), never persisted.
+- **Traffic charts**: timeline / status distribution / latency distribution / channel distribution / top 10 hosts, aggregated in the frontend and refreshed every 5 seconds.
+- **JSON detail**: expandable log entries with a collapsible JSON tree; full bodies loaded on demand.
+- **Local relay**: `web_fetch` traffic goes through a loopback relay for observability and statistics, lifting the harness layer's SOCKS5 limitation.
+- **Connectivity probe**: test the proxy path and latency from the settings page.
+- **Applies on save**: the JSON config hot-reloads, no dsh restart needed.
 
 ## How it works
 
-### Global layer
+### Three proxy channels
 
-- Installs through dsh's own `@deepseek-ai/dsh-http-proxy`, the same logic the launcher uses for `HTTP(S)_PROXY`. Loopback bypass, `NO_PROXY` matching, `web_fetch` routing, and the proxy environment of spawned tools therefore match upstream behavior.
-- Falls back to undici's `EnvHttpProxyAgent` when that package is absent.
-- Installs and removals are serialized in LIFO order; turning the global proxy off restores the launch-time proxy policy.
+- **fetch wrapper**: wraps the process-wide `globalThis.fetch`, looks up the URL host in a host → provider-route table, falls back to the global proxy, and goes direct when the global proxy is off. Restored on unload.
+- **harness proxy layer**: installs the effective policy into `@deepseek-ai/dsh-http-proxy` (`installProxyFromEnvironment`), covering `web_fetch` (which bypasses global fetch) and letting child processes inherit the global policy through `HTTP(S)_PROXY`.
+- **desktop session**: in Electron, `session.setProxy` covers navigation / XHR / WebSocket of the right-hand `<webview>`.
 
-### Provider layer
+### Local relay and logging
 
-- Wraps the process-wide `fetch` (reference-counted, restored on unload). Each request looks up the URL host in a host → provider-route table; a hit uses that provider's undici `ProxyAgent` (or a direct `Agent`).
-- Keeps the `llm/stream` AsyncLocalStorage-scoped route as a fallback for providers whose `baseURL` cannot be derived.
-- A request that matches no provider route falls back to the global dispatcher, then to the original `fetch`.
-- The `discoverModels` call behind "Fetch available models" also uses the provider's dispatcher.
+The harness layer points `web_fetch` at a loopback relay that forwards and records traffic. The relay port is stable for the plugin's lifetime, and the policy is reinstalled within 5 seconds if the relay stops. All logs live in an in-memory ring buffer; charts aggregate them in the frontend.
 
-### Host derivation
+### Per-provider routing
 
-- `llm.listConfigurableProviders()` provides each provider's settings namespace and path (`settingsNs` / `settingsPath`), plus `defaultBaseURL` and `baseURLEnv`.
-- `ctx.settings.describe()` reads the resolved configuration of that namespace, takes the profile's `baseURL`, and parses its hostname.
-- Precedence: explicit `hosts` (optional, hidden by default) > profile `baseURL` > `defaultBaseURL` > `baseURLEnv` environment variables.
-- Listens to `settings/document-updated` and `llm/adapters-updated` and re-derives after configuration changes.
+The `providers` dictionary configures `hosts`, `mode` (`default` / `proxy` / `direct`), an optional per-provider proxy, and `tlsSkipVerify` for each provider id. The route table is keyed by host and matched in O(1) at request time. When `hosts` is empty, the host is derived from DSH's provider directory and settings `baseURL` (with `defaultBaseURL` / `baseURLEnv` fallbacks).
 
-### Certificate validation skip
+### Configuration
 
-- When proxying, undici 8's `ProxyAgent` disables certificate validation for the tunneled target hop with `requestTls.rejectUnauthorized = false`; `connect` carries the same option for older or non-tunnel paths.
-- Direct mode uses `Agent`'s `connect.rejectUnauthorized = false`.
-- The dispatcher cache key includes the TLS policy, so providers sharing one proxy URL with different certificate policies do not affect each other.
-
-### Configuration and lifecycle
-
-- Configuration is declared with schemastery; `global` and `providers` are volatile fields, read and written by the settings page through `remote.settings`.
-- Listeners, route tables, timers, and the global layer are all managed through `ctx.effect`; teardown unwinds them in order, and a replaced route table is closed after a 10-minute grace period so streams already running on it can finish.
+The configuration lives in `$DSH_HOME/dsh-proxy.json` (default `~/.dsh/dsh-proxy.json`). A legacy `net-proxy.json` is migrated automatically on first load. Writes use a temp file + rename, and a directory watcher triggers hot reload.
 
 ## Changelog
 
 ### 0.0.1
 
-- Initial release: global proxy, per-provider proxy, system proxy detection, applies on save.
-- Per-provider routing is host-based instead of depending on the `llm/stream` scope, so requests issued directly by adapters or subprocesses are covered too.
-- Target hosts are derived automatically from the provider's `baseURL`; `hosts` remains an optional override.
-- Per-provider certificate validation skip.
-- Unit tests for routing, host derivation, and TLS policy.
+- Merged all of dsh-net-proxy 0.8.3: HTTP/HTTPS-CONNECT/SOCKS5 transport, harness proxy-layer sync, desktop session proxy, follow-system proxy, local relay, request log, traffic charts, JSON detail, connectivity probe.
+- Added per-provider routing and per-provider certificate-validation skip, keyed by host.
+- Added automatic host derivation from the provider's `baseURL` when `hosts` is empty.
+- Added a "Per provider" section (mode / hosts / TLS skip) inside the proxy settings tab.
+- Configuration migration: legacy `net-proxy.json` becomes `dsh-proxy.json`.
