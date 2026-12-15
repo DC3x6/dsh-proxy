@@ -16,10 +16,10 @@ const ROOT = path.join(path.dirname(fileURLToPath(import.meta.url)), "..");
 const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8"));
 
 /** DSH 运行时版本：闸门必须全部放行（含尚未发布的 0.2 正式版小版本）。 */
-const SUPPORTED_DSH = ["0.1.7-rc.2", "0.2.0-rc.1", "0.2.0-rc.2", "0.2.1", "0.2.9"];
+const SUPPORTED_DSH = ["0.1.7-rc.2", "0.2.0-rc.1", "0.2.0-rc.2", "0.2.1", "0.2.9", "0.3.0-rc.2", "0.3.0", "0.3.1", "0.3.9"];
 
 /** 已发布且本插件实际验证过的 DSH 版本：这些要逐个登记，市场面板才能显示「兼容」。 */
-const VERIFIED_RELEASES = ["0.1.7-rc.2", "0.2.0-rc.1", "0.2.0-rc.2"];
+const VERIFIED_RELEASES = ["0.1.7-rc.2", "0.2.0-rc.1", "0.2.0-rc.2", "0.3.0-rc.2"];
 
 /**
  * 复刻 dsh-app-boot 的 evaluatePluginCompatibility 的 peer 判定部分。

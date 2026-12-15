@@ -42,6 +42,10 @@ Settings → **Network proxy** has two cards (Global proxy / Model proxy) with c
 
 ## Changelog
 
+### 0.0.5
+
+- Widen the DSH compatibility range to include DSH 0.3.0-rc.2 (verified against 0.3.0-rc.2; no code changes required).
+
 ### 0.0.4
 
 - Maintenance release: repository metadata cleanup; no functional changes.
